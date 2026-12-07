@@ -4,12 +4,7 @@
  *
  * Backend URL is configured in js/config.js.
  *
- * Authentication:
- * POST /v1/dev/token
- * Body:
- * {
- *   tenantId: "eigen-it"
- * }
+ * Authentication: POST /v1/auth/login
  *
  * Protected requests:
  * Authorization: Bearer <JWT>
@@ -43,7 +38,14 @@
         health: "/health",
 
         auth: {
-            token: `${API_PREFIX}/dev/token`
+            login: `${API_PREFIX}/auth/login`,
+            register: `${API_PREFIX}/auth/register`
+        },
+
+        users: {
+            list: `${API_PREFIX}/users`,
+            get: (id) => `${API_PREFIX}/users/${id}`,
+            update: (id) => `${API_PREFIX}/users/${id}`
         },
 
         devices: {
@@ -290,56 +292,17 @@
 
 
     // ============================================================
-    // DEVELOPMENT TOKEN
+    // AUTHENTICATION
     // ============================================================
 
-    async function getDevelopmentToken(
-        tenantId = DEFAULT_TENANT_ID
-    ) {
-
-        const url =
-            getApiBaseUrl() +
-            API_ROUTES.auth.token;
-
-        const response =
-            await fetch(
-                url,
-                {
-                    method: "POST",
-
-                    headers: {
-                        "Content-Type":
-                            "application/json",
-
-                        "Accept":
-                            "application/json"
-                    },
-
-                    body: JSON.stringify({
-                        tenantId: tenantId
-                    })
-                }
-            );
-
-        if (!response.ok) {
-
-            const errorText =
-                await response.text();
-
-            throw new Error(
-                `Token request failed: ${response.status} ${response.statusText}` +
-                (
-                    errorText
-                        ? ` - ${errorText}`
-                        : ""
-                )
-            );
-        }
-
-        const data =
-            await response.json();
-
-        return saveApiToken(data);
+    async function login(email, password) {
+        const response = await apiPost(
+            API_ROUTES.auth.login,
+            { email, password },
+            { skipAuthentication: true }
+        );
+        saveApiToken(response);
+        return response;
     }
 
 
@@ -415,31 +378,15 @@
         };
 
         // --------------------------------------------------------
-        // Automatically obtain a development token when needed.
+        // Protected requests require a current login token.
         // --------------------------------------------------------
 
-        const isTokenRequest =
-            path === API_ROUTES.auth.token;
+        const skipAuthentication = options.skipAuthentication === true;
+        delete requestOptions.skipAuthentication;
 
-        if (
-            !isTokenRequest &&
-            method !== "OPTIONS" &&
-            (
-                !getStoredToken() ||
-                isTokenExpired()
-            )
-        ) {
-
-            await getDevelopmentToken(
-                DEFAULT_TENANT_ID
-            );
-
-            requestOptions.headers =
-                buildHeaders(
-                    options.headers || {},
-                    method !== "GET" &&
-                    method !== "HEAD"
-                );
+        if (!skipAuthentication && method !== "OPTIONS" && isTokenExpired()) {
+            clearApiToken();
+            throw Object.assign(new Error("Your session has expired. Please sign in again."), { status: 401 });
         }
 
 
@@ -468,20 +415,9 @@
         if (
             response.status === 401 &&
             retryOnUnauthorized &&
-            !isTokenRequest
+            !skipAuthentication
         ) {
-
             clearApiToken();
-
-            await getDevelopmentToken(
-                DEFAULT_TENANT_ID
-            );
-
-            return apiRequest(
-                path,
-                options,
-                false
-            );
         }
 
 
@@ -1079,12 +1015,7 @@
 
     const authApi = {
 
-        /**
-         * Get a fresh development token.
-         */
-        getDevelopmentToken:
-            getDevelopmentToken,
-
+        login: login,
 
         /**
          * Get currently stored token.
@@ -1129,6 +1060,21 @@
             }
     };
 
+    const userApi = {
+        list: async function () {
+            return apiGet(API_ROUTES.users.list);
+        },
+        get: async function (id) {
+            return apiGet(API_ROUTES.users.get(id));
+        },
+        create: async function (data) {
+            return apiPost(API_ROUTES.auth.register, data);
+        },
+        update: async function (id, data) {
+            return apiPatch(API_ROUTES.users.update(id), data);
+        }
+    };
+
 
     // ============================================================
     // PUBLIC API
@@ -1167,6 +1113,9 @@
 
         auth:
             authApi,
+
+        users:
+            userApi,
 
         health:
             healthApi,

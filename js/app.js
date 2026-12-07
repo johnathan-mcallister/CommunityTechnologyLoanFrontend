@@ -54,47 +54,10 @@
            }
        ],
    
-       users: [
-           {
-               id: 1,
-               name: "Admin User",
-               email: "admin@orlando.gov",
-               role: "ADMIN",
-               status: "Active",
-               lastLogin: "2026-09-28 09:15 AM"
-           },
-           {
-               id: 2,
-               name: "Staff User",
-               email: "staff@orlando.gov",
-               role: "STAFF",
-               status: "Active",
-               lastLogin: "2026-09-28 08:42 AM"
-           }
-       ],
+       users: [],
        userFormId: null,
        settingsForm: null
    };
-   
-   
-   /* =========================================================
-      DEMO AUTHENTICATION
-      ========================================================= */
-   
-   const demoAccounts = [
-       {
-           email: "admin@orlando.gov",
-           password: "Admin123!",
-           name: "Admin User",
-           role: "ADMIN"
-       },
-       {
-           email: "staff@orlando.gov",
-           password: "Staff123!",
-           name: "Staff User",
-           role: "STAFF"
-       }
-   ];
    
    
    /* =========================================================
@@ -243,7 +206,8 @@
        try {
    
            state.currentUser = JSON.parse(savedUser);
-           state.authenticated = true;
+           state.authenticated = window.CTLApi.auth.isAuthenticated();
+           if (!state.authenticated) sessionStorage.removeItem("ctl_current_user");
    
        } catch (error) {
    
@@ -273,6 +237,7 @@
        state.currentPage = "Dashboard";
    
        sessionStorage.removeItem("ctl_current_user");
+       window.CTLApi.auth.logout();
    
        renderLogin();
    }
@@ -382,7 +347,7 @@
    }
    
    
-   function handleLogin(event) {
+   async function handleLogin(event) {
    
        event.preventDefault();
    
@@ -395,31 +360,23 @@
        const errorBox =
            document.getElementById("login-error");
    
-       const account = demoAccounts.find(
-           user =>
-               user.email.toLowerCase() === email.toLowerCase() &&
-               user.password === password
-       );
-   
-       if (!account) {
-   
-           errorBox.textContent =
-               "Invalid email or password. Please try again.";
-   
+       const submit = event.currentTarget.querySelector('button[type="submit"]');
+       errorBox.style.display = "none";
+       submit.disabled = true;
+       submit.textContent = "Signing In…";
+       try {
+           const response = await window.CTLApi.auth.login(email, password);
+           saveSession(response.user);
+           state.currentPage = "Dashboard";
+           renderApplication();
+       } catch (error) {
+           errorBox.textContent = error.status === 401
+               ? "Invalid email or password. Please try again."
+               : (error.message || "Unable to sign in.");
            errorBox.style.display = "block";
-   
-           return;
+           submit.disabled = false;
+           submit.textContent = "Sign In";
        }
-   
-       saveSession({
-           name: account.name,
-           email: account.email,
-           role: account.role
-       });
-   
-       state.currentPage = "Dashboard";
-   
-       renderApplication();
    }
    
    
@@ -2223,7 +2180,7 @@
       USERS
       ========================================================= */
    
-   function renderUsers() {
+   async function renderUsers() {
    
        if (state.currentUser?.role !== "ADMIN") {
    
@@ -2234,12 +2191,20 @@
    
        const content =
            document.getElementById("main-content");
+
+       content.innerHTML = `${pageHeader("User Management", "Manage user accounts stored by the Inventory API.")}<section class="content-card"><div class="empty-state">Loading users from the API…</div></section>`;
+
+       try {
+           state.users = responseRows(await window.CTLApi.users.list());
+       } catch (error) {
+           content.innerHTML = `${pageHeader("User Management", "Manage user accounts stored by the Inventory API.")}<section class="content-card"><div class="empty-state"><h2>Could not load users</h2><p>${escapeHTML(error.message || "Check that the API is available.")}</p><button class="primary-button" data-action="reload-users">Try Again</button></div></section>`;
+           setupPageActions();
+           return;
+       }
    
        content.innerHTML = `
    
-           ${pageHeader("User Management", "Manage the demo user directory for this browser.")}
-
-           <section class="content-card"><p class="settings-note">The backend repository does not provide user or authentication routes. These directory entries are stored in this browser only and do not provision login accounts.</p></section>
+           ${pageHeader("User Management", "Manage user accounts stored by the Inventory API.")}
 
            ${state.userFormId !== null ? renderUserForm() : ""}
    
@@ -2318,7 +2283,7 @@
    
                                        <td>
                                            ${escapeHTML(
-                                               user.lastLogin
+                                               formatDate(user.lastLogin)
                                            )}
                                        </td>
    
@@ -2359,6 +2324,7 @@
        return `<section class="content-card"><div class="card-header"><h2>${editing ? "Edit User" : "Add User"}</h2></div><form id="user-editor-form" class="form-grid">
            <label class="full-width">Full Name<input name="name" required maxlength="100" value="${escapeAttribute(user?.name || "")}"></label>
            <label>Email<input name="email" type="email" required maxlength="160" value="${escapeAttribute(user?.email || "")}" ${editing ? "readonly" : ""}></label>
+           ${editing ? "" : '<label>Password<input name="password" type="password" required minlength="7" maxlength="200" autocomplete="new-password"></label>'}
            <label>Role<select name="role"><option value="STAFF" ${user?.role === "STAFF" ? "selected" : ""}>Staff</option><option value="ADMIN" ${user?.role === "ADMIN" ? "selected" : ""}>Admin</option></select></label>
            <label>Status<select name="status"><option ${user?.status !== "Inactive" ? "selected" : ""}>Active</option><option ${user?.status === "Inactive" ? "selected" : ""}>Inactive</option></select></label>
            <div class="full-width form-actions"><button type="button" class="secondary-button" data-action="cancel-user-edit">Cancel</button><button type="submit" class="primary-button">Save User</button></div>
@@ -2411,7 +2377,7 @@
    
                    <p>
                        Configure role-based access for Staff
-                       and Admin users. User accounts are demo-only until an authentication API is available.
+                       and Admin users. User accounts and sign-in are managed by the Inventory API.
                    </p>
    
                    <button
@@ -2541,7 +2507,7 @@
        }
    }
 
-   function saveUserForm(event) {
+   async function saveUserForm(event) {
        event.preventDefault();
        const fields = new FormData(event.currentTarget);
        const email = String(fields.get("email")).trim().toLowerCase();
@@ -2549,20 +2515,27 @@
        const role = String(fields.get("role"));
        const status = String(fields.get("status"));
        const existing = state.users.find(user => String(user.id) === String(state.userFormId));
-       if (!existing && state.users.some(user => user.email.toLowerCase() === email)) {
-           showToast("A user with that email already exists.", "error");
-           return;
+       const submit = event.currentTarget.querySelector('button[type="submit"]');
+       submit.disabled = true;
+       try {
+           if (existing) {
+               await window.CTLApi.users.update(existing.id, { name, role, status });
+           } else {
+               await window.CTLApi.users.create({
+                   name,
+                   email,
+                   password: String(fields.get("password")),
+                   role,
+                   status
+               });
+           }
+           state.userFormId = null;
+           showToast(existing ? "User updated." : "User account created.", "success");
+           await renderUsers();
+       } catch (error) {
+           submit.disabled = false;
+           showToast(error.message || "Could not save the user.", "error");
        }
-       if (existing && email === state.currentUser?.email?.toLowerCase() && (role !== "ADMIN" || status !== "Active")) {
-           showToast("You cannot remove admin access or deactivate the account currently in use.", "error");
-           return;
-       }
-       if (existing) Object.assign(existing, { name, role, status });
-       else state.users.push({ id: Date.now(), name, email, role, status, lastLogin: "Never" });
-       saveUsers();
-       state.userFormId = null;
-       showToast("Demo user directory saved in this browser.", "success");
-       renderUsers();
    }
 
    function responseRows(response) {
@@ -2739,6 +2712,10 @@
 
            case "reload-loans":
                await renderLoans();
+               break;
+
+           case "reload-users":
+               await renderUsers();
                break;
 
            case "reload-settings":
@@ -2925,20 +2902,6 @@
        }
    }
 
-   function saveUsers() {
-       localStorage.setItem("ctl_users", JSON.stringify(state.users));
-   }
-
-   function loadUsers() {
-       try {
-           const saved = localStorage.getItem("ctl_users");
-           if (saved) state.users = JSON.parse(saved);
-       } catch (error) {
-           console.error("Unable to load saved demo users.");
-       }
-   }
-   
-   
    /* =========================================================
       TOAST NOTIFICATIONS
       ========================================================= */
@@ -3042,7 +3005,6 @@
       ========================================================= */
    
    clearLegacyDeviceCache();
-   loadUsers();
    
    console.log(
        "Community Technology Loan application ready."

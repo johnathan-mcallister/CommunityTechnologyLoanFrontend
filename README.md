@@ -134,7 +134,7 @@ The frontend has no build step, but it now reads all inventory and center data f
    npx serve -l tcp://127.0.0.1:5500 .
    ```
 
-3. Open http://127.0.0.1:5500 and sign in with a demo account (`admin@orlando.gov` / `Admin123!` or `staff@orlando.gov` / `Staff123!`).
+3. Open http://127.0.0.1:5500 and sign in with an account provisioned by the API (`ADMIN_EMAIL` / `ADMIN_PASSWORD` configure the initial administrator).
 
 Opening `index.html` directly from disk (`file://`) uses the Render backend, not the local one.
 
@@ -147,7 +147,8 @@ On load, the app calls `GET /health` and shows "Connecting to the server…" unt
 - Dashboard, Device Inventory, Device Details, Edit Device, Add Device and Outreach Centers read from `GET /v1/inventory` and `GET /v1/centers` (all pages, 100 per request). Nothing about devices or centers is stored in `localStorage`.
 - Add Device sends `POST /v1/inventory` with the `centerId` chosen from the API's centers.
 - Edit Device sends `PATCH /v1/inventory/:deviceId` with only the fields that changed. Device status cannot be edited there; it changes through loans and maintenance.
-- Users and the demo login are still local to the browser; the backend has no user or login routes.
+- Sign-in uses `POST /v1/auth/login`. The JWT and signed-in user are retained for the browser session.
+- Admin user management reads from `GET /v1/users`, creates accounts with `POST /v1/auth/register`, and updates them with `PATCH /v1/users/:userId`. These accounts are persisted through the API's PostgreSQL connection.
 
 Development Status
 Phase 1 — UI/UX Prototype
